@@ -627,6 +627,11 @@ func (e *extension) issueACMECert(ctx context.Context, b *ipnlocal.LocalBackend,
 			return nil, err
 		}
 	}
+	// Verify as a cache read would, so a cert the node can't trust fails
+	// here instead of being stored and reissued on every read.
+	if err := validCertPEM(args.domain, privPEM.Bytes(), certPEM.Bytes(), storeRoots(args.cs), time.Now()); err != nil {
+		return nil, fmt.Errorf("issued certificate is not trusted by this node's roots: %w", err)
+	}
 	if err := args.cs.WriteTLSCertAndKey(args.domain, certPEM.Bytes(), privPEM.Bytes()); err != nil {
 		return nil, err
 	}
