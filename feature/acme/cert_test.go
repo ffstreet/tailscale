@@ -27,6 +27,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -42,6 +43,7 @@ import (
 	xacme "tailscale.com/tempfork/acme"
 	"tailscale.com/tsconst"
 	"tailscale.com/tstest"
+	"tailscale.com/tstest/acmetest"
 	"tailscale.com/types/logger"
 	"tailscale.com/types/netmap"
 	"tailscale.com/util/must"
@@ -212,7 +214,7 @@ func TestResolveCertDomain(t *testing.T) {
 				})
 			}
 
-			got, err := e.resolveCertDomain(b, tt.domain)
+			got, err := e.resolveCertDomain(b, b.NetMapNoPeers(), tt.domain)
 			if tt.wantErr != "" {
 				if err == nil {
 					t.Errorf("resolveCertDomain(%q) = %q, want error %q", tt.domain, got, tt.wantErr)
@@ -453,7 +455,7 @@ func TestResolveCertDomainBYO(t *testing.T) {
 	})
 
 	// Without a serve config, BYO is rejected.
-	if _, err := e.resolveCertDomain(b, byoDomain); err == nil {
+	if _, err := e.resolveCertDomain(b, b.NetMapNoPeers(), byoDomain); err == nil {
 		t.Fatalf("resolveCertDomain(%q) without serve config: want error, got nil", byoDomain)
 	}
 
@@ -463,7 +465,7 @@ func TestResolveCertDomainBYO(t *testing.T) {
 			byoDomain + ":443": {Handlers: map[string]*ipn.HTTPHandler{"/": {Proxy: "http://127.0.0.1:8080"}}},
 		},
 	}).View())
-	if _, err := e.resolveCertDomain(b, byoDomain); err == nil {
+	if _, err := e.resolveCertDomain(b, b.NetMapNoPeers(), byoDomain); err == nil {
 		t.Fatalf("resolveCertDomain(%q) with Web but no Funnel: want error, got nil", byoDomain)
 	}
 
@@ -474,7 +476,7 @@ func TestResolveCertDomainBYO(t *testing.T) {
 		},
 		AllowFunnel: map[ipn.HostPort]bool{byoDomain + ":443": true},
 	}).View())
-	got, err := e.resolveCertDomain(b, byoDomain)
+	got, err := e.resolveCertDomain(b, b.NetMapNoPeers(), byoDomain)
 	if err != nil {
 		t.Fatalf("resolveCertDomain(%q): %v", byoDomain, err)
 	}
@@ -483,7 +485,7 @@ func TestResolveCertDomainBYO(t *testing.T) {
 	}
 
 	// The ts.net path still works alongside BYO entries.
-	got, err = e.resolveCertDomain(b, tsNetDomain)
+	got, err = e.resolveCertDomain(b, b.NetMapNoPeers(), tsNetDomain)
 	if err != nil {
 		t.Fatalf("resolveCertDomain(%q): %v", tsNetDomain, err)
 	}
@@ -658,7 +660,7 @@ func TestDebugACMEDirectoryURL(t *testing.T) {
 		t.Run(tc, func(t *testing.T) {
 			t.Setenv(setting, tc)
 			e := &extension{}
-			ac, err := e.acmeClient(certStateStore{StateStore: new(mem.Store)})
+			ac, err := e.acmeClient(acmeDirNetmap(nil), certStateStore{StateStore: new(mem.Store)})
 			if err != nil {
 				t.Fatalf("acmeClient creation err: %v", err)
 			}
@@ -666,6 +668,246 @@ func TestDebugACMEDirectoryURL(t *testing.T) {
 				t.Fatalf("acmeClient.DirectoryURL = %q, want %q", ac.DirectoryURL, tc)
 			}
 		})
+	}
+}
+
+// acmeDirNetmap returns a netmap whose self node has capMap.
+func acmeDirNetmap(capMap tailcfg.NodeCapMap) *netmap.NetworkMap {
+	return &netmap.NetworkMap{SelfNode: (&tailcfg.Node{CapMap: capMap}).View()}
+}
+
+// acmeDirAttr returns a CapMap setting [nodecap.ACMEDirectoryURL] to u.
+func acmeDirAttr(u string) tailcfg.NodeCapMap {
+	return tailcfg.NodeCapMap{nodecap.ACMEDirectoryURL: {tailcfg.RawMessage(`"` + u + `"`)}}
+}
+
+// onlyHostTransport passes requests for host to rt and fails the test on
+// any other, so a fallback to another CA (such as Let's Encrypt) can't go
+// unnoticed.
+type onlyHostTransport struct {
+	t    *testing.T
+	host string
+	rt   http.RoundTripper
+}
+
+func (o onlyHostTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Host != o.host {
+		o.t.Errorf("unexpected ACME request to %s", r.URL.Redacted())
+		return nil, errors.New("unexpected ACME host")
+	}
+	return o.rt.RoundTrip(r)
+}
+
+func TestACMEDirectoryURL(t *testing.T) {
+	const (
+		ctrlURL  = "https://ca.example.com/acme/acme/directory"
+		debugURL = "https://acme-staging-v02.api.letsencrypt.org/directory"
+	)
+	attr := func(vals ...tailcfg.RawMessage) *netmap.NetworkMap {
+		return acmeDirNetmap(tailcfg.NodeCapMap{nodecap.ACMEDirectoryURL: vals})
+	}
+	tests := []struct {
+		name    string
+		envknob string
+		nm      *netmap.NetworkMap
+		want    string
+		wantErr bool
+	}{
+		{name: "absent", nm: acmeDirNetmap(nil), want: ""},
+		{name: "valid", nm: attr(`"` + ctrlURL + `"`), want: ctrlURL},
+		{name: "valid_with_port", nm: attr(`"https://ca.example.com:8443/directory"`), want: "https://ca.example.com:8443/directory"},
+		{name: "no_netmap", nm: nil, wantErr: true},
+		{name: "invalid_self_node", nm: &netmap.NetworkMap{}, wantErr: true},
+		{name: "envknob_wins", envknob: debugURL, nm: attr(`"` + ctrlURL + `"`), want: debugURL},
+		{name: "envknob_wins_over_invalid", envknob: debugURL, nm: attr(`"http://ca.example.com"`), want: debugURL},
+		{name: "envknob_without_netmap", envknob: debugURL, nm: nil, want: debugURL},
+		{name: "no_values", nm: attr(), wantErr: true},
+		{name: "multiple_values", nm: attr(`"`+ctrlURL+`"`, `"https://other.example.com/directory"`), wantErr: true},
+		{name: "not_a_string", nm: attr(`42`), wantErr: true},
+		{name: "malformed_json", nm: attr(`"https://ca.example.com`), wantErr: true},
+		{name: "empty_string", nm: attr(`""`), wantErr: true},
+		{name: "http", nm: attr(`"http://ca.example.com/directory"`), wantErr: true},
+		{name: "relative", nm: attr(`"/acme/directory"`), wantErr: true},
+		{name: "no_host", nm: attr(`"https:///acme/directory"`), wantErr: true},
+		{name: "port_only", nm: attr(`"https://:443/acme/directory"`), wantErr: true},
+		{name: "userinfo", nm: attr(`"https://user:pass@ca.example.com/directory"`), wantErr: true},
+		{name: "unparsable", nm: attr(`"https://[::1/directory"`), wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("TS_DEBUG_ACME_DIRECTORY_URL", tt.envknob)
+			got, err := acmeDirectoryURL(tt.nm)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("acmeDirectoryURL() = %q, %v; wantErr %v", got, err, tt.wantErr)
+			}
+			if got != tt.want {
+				t.Errorf("acmeDirectoryURL() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestACMEClientDirectoryURLFollowsNetmap checks that the directory URL
+// tracks the current netmap, so control can change or remove it and a
+// netmap swap (as on profile switch) leaves nothing stale behind.
+func TestACMEClientDirectoryURLFollowsNetmap(t *testing.T) {
+	t.Setenv("TS_DEBUG_ACME_DIRECTORY_URL", "")
+	b := ipnlocaltest.NewBackend(t)
+	e := extOf(t, b)
+	cs := certStateStore{StateStore: new(mem.Store)}
+	steps := []struct {
+		name    string
+		capMap  tailcfg.NodeCapMap
+		want    string
+		wantErr bool
+	}{
+		{name: "set", capMap: acmeDirAttr("https://a.example.com/directory"), want: "https://a.example.com/directory"},
+		{name: "changed", capMap: acmeDirAttr("https://b.example.com/directory"), want: "https://b.example.com/directory"},
+		{name: "invalid", capMap: acmeDirAttr("http://b.example.com/directory"), wantErr: true},
+		{name: "removed", capMap: nil, want: ""},
+	}
+	for _, s := range steps {
+		b.ForTest().SetNetMap(acmeDirNetmap(s.capMap))
+		ac, err := e.acmeClient(b.NetMapNoPeers(), cs)
+		if (err != nil) != s.wantErr {
+			t.Fatalf("%s: acmeClient err = %v, wantErr %v", s.name, err, s.wantErr)
+		}
+		if err == nil && ac.DirectoryURL != s.want {
+			t.Errorf("%s: DirectoryURL = %q, want %q", s.name, ac.DirectoryURL, s.want)
+		}
+	}
+}
+
+// TestACMEClientHTTPSOnly checks that a client for an https directory
+// refuses plaintext requests, while an http debug directory still works.
+func TestACMEClientHTTPSOnly(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	t.Cleanup(ts.Close)
+	cs := certStateStore{StateStore: new(mem.Store)}
+	e := &extension{}
+
+	t.Setenv("TS_DEBUG_ACME_DIRECTORY_URL", "")
+	ac, err := e.acmeClient(acmeDirNetmap(acmeDirAttr("https://ca.example.com/directory")), cs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ac.HTTPClient.Get(ts.URL); err == nil || !strings.Contains(err.Error(), "non-https") {
+		t.Errorf("plaintext request from https-directory client: err = %v, want non-https refusal", err)
+	}
+
+	t.Setenv("TS_DEBUG_ACME_DIRECTORY_URL", ts.URL+"/directory")
+	ac, err = e.acmeClient(nil, cs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := ac.HTTPClient.Get(ts.URL)
+	if err != nil {
+		t.Fatalf("plaintext request from http debug-directory client: %v", err)
+	}
+	res.Body.Close()
+}
+
+// TestGetCertPEMFromNodeAttrDirectory issues a cert end to end from a
+// private https ACME CA named only by [nodecap.ACMEDirectoryURL].
+func TestGetCertPEMFromNodeAttrDirectory(t *testing.T) {
+	t.Setenv("TS_DEBUG_ACME_DIRECTORY_URL", "")
+	// A Funnel-only domain so issuance uses tls-alpn-01, which acmetest
+	// validates in-process without a control server for dns-01.
+	const domain = "foo.example.com"
+
+	var s *acmetest.Server
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.ServeHTTP(w, r)
+	}))
+	t.Cleanup(ts.Close)
+	s = acmetest.New(ts.URL)
+	s.ChallengeType = "tls-alpn-01"
+
+	roots := x509.NewCertPool()
+	roots.AddCert(s.Root())
+	tstest.Replace(t, &testX509Roots, roots)
+	tstest.Replace[http.RoundTripper](t, &testACMETransport, onlyHostTransport{t, ts.Listener.Addr().String(), ts.Client().Transport})
+
+	tests := []struct {
+		name       string
+		dirURL     string
+		wantErr    string
+		wantOrders int
+	}{
+		{name: "invalid_attr", dirURL: "http" + strings.TrimPrefix(s.DirectoryURL(), "https"), wantErr: string(nodecap.ACMEDirectoryURL)},
+		{name: "valid_attr", dirURL: s.DirectoryURL(), wantOrders: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b := ipnlocaltest.NewBackend(t)
+			b.SetVarRoot(t.TempDir())
+			b.ForTest().SetServeConfig((&ipn.ServeConfig{
+				AllowFunnel: map[ipn.HostPort]bool{domain + ":443": true},
+			}).View())
+			b.ForTest().SetNetMap(acmeDirNetmap(acmeDirAttr(tt.dirURL)))
+
+			before := s.Requests("/new-order")
+			pair, err := b.GetCertPEMWithValidity(t.Context(), domain, 0)
+			if got := s.Requests("/new-order") - before; got != tt.wantOrders {
+				t.Errorf("new orders = %d, want %d", got, tt.wantOrders)
+			}
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("GetCertPEMWithValidity err = %v, want it to contain %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("GetCertPEMWithValidity: %v", err)
+			}
+			if pair.Cached {
+				t.Error("first cert was served from cache; want fresh issuance")
+			}
+			// The cert must chain to the private CA and be cached. acmetest
+			// has no ARI, so the renewal check falls back to expiry and
+			// must not start a renewal.
+			e := extOf(t, b)
+			prevGo := e.goroutinesStarted.Load()
+			pair, err = b.GetCertPEMWithValidity(t.Context(), domain, 0)
+			if err != nil {
+				t.Fatalf("second GetCertPEMWithValidity: %v", err)
+			}
+			if !pair.Cached {
+				t.Error("second cert not served from cache")
+			}
+			if e.goroutinesStarted.Load() != prevGo {
+				t.Error("cached cert from a CA without ARI triggered renewal")
+			}
+		})
+	}
+}
+
+// TestGetCertPEMRechecksDomainAfterNetmapChange checks that a netmap
+// change between authorizing a domain and issuing for it (such as a
+// profile switch while a renewal is queued) does not send the name to
+// the new netmap's CA.
+func TestGetCertPEMRechecksDomainAfterNetmapChange(t *testing.T) {
+	t.Setenv("TS_DEBUG_ACME_DIRECTORY_URL", "")
+	const domain = "a.example.ts.net"
+	b := ipnlocaltest.NewBackend(t)
+	b.SetVarRoot(t.TempDir())
+
+	nmA := acmeDirNetmap(acmeDirAttr("https://ca-a.example.com/directory"))
+	nmA.DNS.CertDomains = []string{domain}
+	nmB := acmeDirNetmap(nil) // Let's Encrypt
+	nmB.DNS.CertDomains = []string{"b.example.ts.net"}
+	b.ForTest().SetNetMap(nmA)
+
+	tstest.Replace[http.RoundTripper](t, &testACMETransport, onlyHostTransport{t: t}) // no CA may be contacted
+	orig := getCertPEM
+	tstest.Replace(t, &getCertPEM, func(ctx context.Context, e *extension, b *ipnlocal.LocalBackend, cs certStore, logf logger.Logf, traceACME func(any), domain string, now time.Time, minValidity time.Duration) (*ipnlocal.TLSCertKeyPair, error) {
+		b.ForTest().SetNetMap(nmB)
+		return orig(ctx, e, b, cs, logf, traceACME, domain, now, minValidity)
+	})
+
+	_, err := b.GetCertPEMWithValidity(t.Context(), domain, 0)
+	if err == nil || !strings.Contains(err.Error(), domain) {
+		t.Fatalf("GetCertPEMWithValidity err = %v, want rejection of %q", err, domain)
 	}
 }
 
