@@ -57,6 +57,21 @@ If your distro has conventions that preclude the use of
 `build_dist.sh`, please do the equivalent of what it does in your
 distro's way, so that bug reports contain useful version information.
 
+### macOS 12 Monterey on main-x
+
+This branch can build the open-source `tailscale` CLI and `tailscaled`
+daemon for macOS 12. To build on a Mac with the Xcode command-line tools,
+run from the repository root.
+
+```sh
+mkdir -p dist/macos12
+TS_USE_TOOLCHAIN=1 CGO_ENABLED=1 ./build_dist.sh --macos-12 \
+  -o dist/macos12/ ./cmd/tailscale ./cmd/tailscaled
+```
+
+On an Intel Mac this builds x86-64 binaries. Run `otool -l` on both
+binaries to check that their `LC_BUILD_VERSION` commands report `minos 12.0`.
+
 ## Bugs
 
 Please file any issues about this code or the hosted service on

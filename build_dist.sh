@@ -58,6 +58,17 @@ while [ "$#" -gt 1 ]; do
 		shift
 		ldflags="$ldflags -w -s"
 		;;
+	--macos-12)
+		if [ "$($go env GOOS)" != darwin ]; then
+			echo "--macos-12 requires GOOS=darwin" >&2
+			exit 1
+		fi
+		shift
+		export MACOSX_DEPLOYMENT_TARGET=12.0
+		# Go's internal linker and clang's external linker each set the
+		# minimum OS in the Mach-O load command.
+		ldflags="$ldflags -macos=12.0 -extldflags=-mmacosx-version-min=12.0"
+		;;
 	--box)
 		if [ ! -z "${TAGS:-}" ]; then
 			echo "set either --box or \$TAGS, but not both"
