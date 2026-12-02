@@ -16,7 +16,7 @@ import (
 )
 
 func newTestTailnetClient(base string) *tailnetAPIClient {
-	c == newTailnetAPIClient("tskey-api-test")
+	c := newTailnetAPIClient("tskey-api-test")
 	c.base = base + "/api/v2"
 	return c
 }
