@@ -1,0 +1,62 @@
+name: tailscale-x-verify
+
+on:
+  push:
+    branches: [ "tailnet-cli-x" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout with full history and tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Set up Go from go.mod
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: gofmt check (blocking)
+        run: |
+          out="$(gofmt -l cmd/tailscale/cli/)"
+          if [ -n "$out" ]; then
+            echo "NEEDS FORMAT:"
+            echo "$out"
+            echo "--- gofmt diff ---"
+            gofmt -d cmd/tailscale/cli/
+            exit 1
+          else
+            echo "gofmt: CLEAN"
+          fi
+
+      - name: go vet ./cmd/tailscale/cli/...
+        run: go vet ./cmd/tailscale/cli/...
+
+      - name: go test TestTailnet verbose
+        run: go test -count=1 -v -run 'TestTailnet' ./cmd/tailscale/cli/...
+
+      - name: go test full cli package
+        run: go test -count=1 ./cmd/tailscale/cli/...
+
+      - name: build darwin/amd64 with macos 12 target
+        run: |
+          GOOS=darwin GOARCH=amd64 ./build_dist.sh --macos-12 tailscale.com/cmd/tailscale
+          cp tailscale tailscale-x
+          file tailscale-x
+          shasum -a 256 tailscale-x
+          ls -la tailscale-x
+
+      - name: upload tailscale-x artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tailscale-x-darwin-amd64
+          path: tailscale-x
+          if-no-files-found: error

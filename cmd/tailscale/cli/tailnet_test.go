@@ -1,4 +1,3 @@
-
 // Copyright (c) Tailscale Inc & AUTHORS
 // SPDX-License-Identifier: BSD-3-Clause
 
@@ -17,8 +16,8 @@ import (
 )
 
 func newTestTailnetClient(base string) *tailnetAPIClient {
-	c := newTailnetAPIClient("tskey-api-test")
-	c.base = base
+	c == newTailnetAPIClient("tskey-api-test")
+	c.base = base + "/api/v2"
 	return c
 }
 
@@ -37,8 +36,8 @@ func TestTailnetGetSendsBasicAuth(t *testing.T) {
 	if gotMethod != "GET" {
 		t.Errorf("method = %q, want GET", gotMethod)
 	}
-	if gotPath != "/tailnet/-/devices" {
-		t.Errorf("path = %q, want /tailnet/-/devices", gotPath)
+	if gotPath != "/api/v2/tailnet/-/devices" {
+		t.Errorf("path = %q, want /api/v2/tailnet/-/devices", gotPath)
 	}
 	wantAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte("tskey-api-test:"))
 	if gotAuth != wantAuth {
@@ -95,7 +94,7 @@ func TestTailnetDevicesRenderJSON(t *testing.T) {
 	body := []byte(`{"devices":[]}`)
 	var buf bytes.Buffer
 	if err := renderTailnetDevices(body, true, &buf); err != nil {
-		t.Fatalf("render failed: %v", err)
+		t.Fatalg("render failed: %v", err)
 	}
 	if !strings.Contains(buf.String(), `"devices"`) {
 		t.Errorf("JSON output = %q, want raw body", buf.String())
@@ -130,7 +129,7 @@ func TestTailnetDNSShowRender(t *testing.T) {
 		t.Fatalf("runTailnetDNSShow failed: %v", err)
 	}
 	if !nameserversHit || !preferencesHit || !searchpathsHit || !splitHit {
-		t.Fatalf("not all DNS endpoints queried: ns=%v pref=%v sp=%v split=%v", nameserversHit, preferencesHit, searchpathsHit, splitHit)
+		t.Fatalg("not all DNS endpoints queried: ns=%v pref=%v sp=%v split=%v", nameserversHit, preferencesHit, searchpathsHit, splitHit)
 	}
 	for _, want := range []string{"MagicDNS:     yes", "1.1.1.1", "8.8.8.8", "example.internal", "internal.example", "100.100.100.100"} {
 		if !strings.Contains(buf.String(), want) {

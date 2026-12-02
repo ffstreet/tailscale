@@ -1,4 +1,3 @@
-
 // Copyright (c) Tailscale Inc & AUTHORS
 // SPDX-License-Identifier: BSD-3-Clause
 
@@ -121,7 +120,35 @@ func tailnetCmd() *ffcli.Command {
 		},
 		Subcommands: []*ffcli.Command{
 			tailnetDevicesCmd(),
+			tailnetDNSCmd(),
+			tailnetPolicyCmd(),
+		},
+	}
+}
+
+func tailnetDNSCmd() *ffcli.Command {
+	return &ffcli.Command{
+		Name:        "dns",
+		ShortUsage:  "tailscale tailnet dns <show> [flags]",
+		ShortHelp:   "Show tailnet-wide DNS settings",
+		Exec: func(ctx context.Context, args []string) error {
+			return flag.ErrHelp
+		},
+		Subcommands: []*ffcli.Command{
 			tailnetDNSShowCmd(),
+		},
+	}
+}
+
+func tailnetPolicyCmd() *ffcli.Command {
+	return &ffcli.Command{
+		Name:        "policy",
+		ShortUsage:  "tailscale tailnet policy <show> [flags]",
+		ShortHelp:   "Show the tailnet ACL policy",
+		Exec: func(ctx context.Context, args []string) error {
+			return flag.ErrHelp
+		},
+		Subcommands: []*ffcli.Command{
 			tailnetPolicyShowCmd(),
 		},
 	}
