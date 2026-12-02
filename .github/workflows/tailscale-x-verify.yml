@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   verify:
@@ -24,7 +24,7 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: gofmt (auto-fix, push, then gate)
+      - name: gofmt check (blocking)
         run: |
           out="$(gofmt -l cmd/tailscale/cli/)"
           if [ -n "$out" ]; then
@@ -32,13 +32,7 @@ jobs:
             echo "$out"
             echo "--- gofmt diff ---"
             gofmt -d cmd/tailscale/cli/
-            gofmt -w cmd/tailscale/cli/
-            git config user.name "tailscale-x-verify-bot"
-            git config user.email "tailscale-x-verify-bot@users.noreply.github.com"
-            git add cmd/tailscale/cli/
-            git commit -m "cmd/tailscale/cli: apply gofmt (auto-fix by CI)"
-            git push "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:tailnet-cli-x"
-            echo "gofmt auto-fix pushed"
+            exit 1
           else
             echo "gofmt: CLEAN"
           fi
