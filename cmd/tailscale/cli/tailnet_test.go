@@ -94,7 +94,7 @@ func TestTailnetDevicesRenderJSON(t *testing.T) {
 	body := []byte(`{"devices":[]}`)
 	var buf bytes.Buffer
 	if err := renderTailnetDevices(body, true, &buf); err != nil {
-		t.Fatalg("render failed: %v", err)
+		t.Fatalf("render failed: %v", err)
 	}
 	if !strings.Contains(buf.String(), `"devices"`) {
 		t.Errorf("JSON output = %q, want raw body", buf.String())
@@ -129,7 +129,7 @@ func TestTailnetDNSShowRender(t *testing.T) {
 		t.Fatalf("runTailnetDNSShow failed: %v", err)
 	}
 	if !nameserversHit || !preferencesHit || !searchpathsHit || !splitHit {
-		t.Fatalg("not all DNS endpoints queried: ns=%v pref=%v sp=%v split=%v", nameserversHit, preferencesHit, searchpathsHit, splitHit)
+		t.Fatalf("not all DNS endpoints queried: ns=%v pref=%v sp=%v split=%v", nameserversHit, preferencesHit, searchpathsHit, splitHit)
 	}
 	for _, want := range []string{"MagicDNS:     yes", "1.1.1.1", "8.8.8.8", "example.internal", "internal.example", "100.100.100.100"} {
 		if !strings.Contains(buf.String(), want) {
