@@ -18,7 +18,7 @@ import (
 
 func newTestTailnetClient(base string) *tailnetAPIClient {
 	c := newTailnetAPIClient("tskey-api-test")
-	c.base = base
+	c.base = base + "/api/v2"
 	return c
 }
 
@@ -37,8 +37,8 @@ func TestTailnetGetSendsBasicAuth(t *testing.T) {
 	if gotMethod != "GET" {
 		t.Errorf("method = %q, want GET", gotMethod)
 	}
-	if gotPath != "/tailnet/-/devices" {
-		t.Errorf("path = %q, want /tailnet/-/devices", gotPath)
+	if gotPath != "/api/v2/tailnet/-/devices" {
+		t.Errorf("path = %q, want /api/v2/tailnet/-/devices", gotPath)
 	}
 	wantAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte("tskey-api-test:"))
 	if gotAuth != wantAuth {
