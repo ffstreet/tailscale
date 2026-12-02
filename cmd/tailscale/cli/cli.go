@@ -285,6 +285,7 @@ change in the future.
 			nilOrCall(maybeRoutecheckCmd),
 			ipCmd,
 			dnsCmd,
+			tailnetCmd(),
 			statusCmd,
 			metricsCmd,
 			pingCmd,
