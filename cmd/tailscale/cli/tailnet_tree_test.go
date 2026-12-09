@@ -30,18 +30,20 @@ func TestTailnetCommandTree(t *testing.T) {
 	}
 	root := tailnetCmd()
 	got := names(root.Subcommands)
-	for _, w := range []string{"devices", "dns", "policy", "device"} {
+	for _, w := range []string{"devices", "dns", "policy", "device", "service"} {
 		if !has(got, w) {
 			t.Errorf("tailnet command is missing the %q subcommand (have %v)", w, got)
 		}
 	}
-	var policy, device *ffcli.Command
+	var policy, device, service *ffcli.Command
 	for _, c := range root.Subcommands {
 		switch c.Name {
 		case "policy":
 			policy = c
 		case "device":
 			device = c
+		case "service":
+			service = c
 		}
 	}
 	if policy == nil {
@@ -54,6 +56,11 @@ func TestTailnetCommandTree(t *testing.T) {
 	}
 	if device == nil {
 		t.Fatal("no device subcommand")
+	}
+	for _, w := range []string{"list", "show", "set", "delete", "hosts", "approve"} {
+		if !has(names(service.Subcommands), w) {
+			t.Errorf("tailnet service is missing the %q subcommand (have %v)", w, names(service.Subcommands))
+		}
 	}
 	for _, w := range []string{"authorize", "revoke", "rename", "set-tags", "set-routes", "expire", "delete"} {
 		if !has(names(device.Subcommands), w) {

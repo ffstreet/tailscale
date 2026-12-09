@@ -115,8 +115,8 @@ func (f *tailnetFlags) register(fs *flag.FlagSet) {
 func tailnetCmd() *ffcli.Command {
 	return &ffcli.Command{
 		Name:       "tailnet",
-		ShortUsage: "tailscale tailnet <devices|dns|policy|device> [flags]",
-		ShortHelp:  "Inspect a tailnet via the coordination API (read-only)",
+		ShortUsage: "tailscale tailnet <devices|dns|policy|device|service> [flags]",
+		ShortHelp:  "Inspect and manage a tailnet via the coordination API",
 		Exec: func(ctx context.Context, args []string) error {
 			return flag.ErrHelp
 		},
@@ -125,6 +125,7 @@ func tailnetCmd() *ffcli.Command {
 			tailnetDNSCmd(),
 			tailnetPolicyCmd(),
 			tailnetDeviceCmd(),
+			tailnetServiceCmd(),
 		},
 	}
 }
