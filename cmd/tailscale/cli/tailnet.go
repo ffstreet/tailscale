@@ -12,6 +12,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -24,6 +25,7 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode/utf8"
 
 	"github.com/peterbourgon/ff/v3/ffcli"
 )
@@ -122,6 +124,7 @@ func tailnetCmd() *ffcli.Command {
 			tailnetDevicesCmd(),
 			tailnetDNSCmd(),
 			tailnetPolicyCmd(),
+			tailnetDeviceCmd(),
 		},
 	}
 }
@@ -150,6 +153,9 @@ func tailnetPolicyCmd() *ffcli.Command {
 		},
 		Subcommands: []*ffcli.Command{
 			tailnetPolicyShowCmd(),
+			tailnetPolicyValidateCmd(),
+			tailnetPolicyPreviewCmd(),
+			tailnetPolicyApplyCmd(),
 		},
 	}
 }
@@ -334,7 +340,7 @@ func tailnetPolicyShowCmd() *ffcli.Command {
 		FlagSet:    fs,
 		Exec: func(ctx context.Context, args []string) error {
 			c := newTailnetAPIClient(f.apiKey)
-			body, err := c.get(ctx, fmt.Sprintf("/tailnet/%s/acl", url.PathEscape(f.tailnet)))
+			body, err := c.get(ctx, fmt.Sprintf("/tailnet/%s/acl?details=true", url.PathEscape(f.tailnet)))
 			if err != nil {
 				return err
 			}
@@ -348,13 +354,47 @@ func renderTailnetPolicy(body []byte, asJSON bool, out io.Writer) error {
 		return writeRawJSON(body, out)
 	}
 	var resp struct {
-		ACL string `json:"acl"`
+		ACL      string   `json:"acl"`
+		Warnings []string `json:"warnings"`
+		Errors   []string `json:"errors"`
 	}
 	if err := json.Unmarshal(body, &resp); err != nil {
 		return fmt.Errorf("parsing ACL response: %w", err)
 	}
-	_, err := fmt.Fprintln(out, resp.ACL)
-	return err
+	policy, err := decodePolicyACL(resp.ACL)
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintln(out, policy); err != nil {
+		return err
+	}
+	for _, w := range resp.Warnings {
+		fmt.Fprintf(out, "warning: %s\n", w)
+	}
+	for _, e := range resp.Errors {
+		fmt.Fprintf(out, "error: %s\n", e)
+	}
+	return nil
+}
+
+// decodePolicyACL decodes the policy file the coordination API returns in
+// its "acl" field. That field holds base64-encoded HuJSON; a policy file
+// that is not base64 is passed through unchanged.
+func decodePolicyACL(acl string) (string, error) {
+	if acl == "" {
+		return "", nil
+	}
+	decoded, err := base64.StdEncoding.DecodeString(acl)
+	if err != nil || !utf8.Valid(decoded) {
+		return acl, nil
+	}
+	// Only treat the field as base64 when the decoded text looks like a
+	// policy file; anything else is a policy file already in the clear.
+	text := string(decoded)
+	if !strings.Contains(text, "{") || !strings.Contains(text, "\"") {
+		return acl, nil
+	}
+	return text, nil
 }
 
 func writeRawJSON(body []byte, out io.Writer) error {
