@@ -48,15 +48,23 @@ jobs:
 
       - name: build darwin/amd64 with macos 12 target
         run: |
-          GOOS=darwin GOARCH=amd64 ./build_dist.sh --macos-12 tailscale.com/cmd/tailscale
+          GOOS=darwin GOARCH=amd64 ./build_dist.sh --macos-12 tailscale.com/cmd/tailscale tailscale.com/cmd/tailscaled
           cp tailscale tailscale-x
-          file tailscale-x
-          shasum -a 256 tailscale-x
-          ls -la tailscale-x
+          cp tailscaled tailscaled-x
+          file tailscale-x tailscaled-x
+          shasum -a 256 tailscale-x tailscaled-x
+          ls -la tailscale-x tailscaled-x
 
       - name: upload tailscale-x artifact
         uses: actions/upload-artifact@v4
         with:
           name: tailscale-x-darwin-amd64
           path: tailscale-x
+          if-no-files-found: error
+
+      - name: upload tailscaled-x artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tailscaled-x-darwin-amd64
+          path: tailscaled-x
           if-no-files-found: error
